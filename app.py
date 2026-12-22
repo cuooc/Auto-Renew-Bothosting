@@ -382,7 +382,7 @@ def main():
                 sb.sleep(1)
                 print(f"🔑 填写密码...")
                 sb.input('input[type="password"]', PASSWORD)
-                sb.sleep(3)
+                sb.sleep(8)
 
                 if wait_turnstile_present(sb):
                     if not handle_turnstile(sb):
