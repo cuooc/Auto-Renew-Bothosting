@@ -194,6 +194,8 @@ try {
     env.tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     env.wd = navigator.webdriver;
     env.lang = navigator.language;
+    env.focus = document.hasFocus();
+    env.vis = document.visibilityState;
     var c = document.createElement('canvas');
     var g = c.getContext('webgl') || c.getContext('experimental-webgl');
     if (g) {
@@ -405,7 +407,7 @@ def click_turnstile(sb, tier=0, locate_timeout=10, xpad=XPAD) -> bool:
     if tier == 3:
         if cdp is not None and hasattr(cdp, "click_captcha"):
             try:
-                print("🖱️ 调用 sb_click_captcha() ...")
+                print("🖱️ 调用 sb.cdp.click_captcha() ...")
                 cdp.click_captcha()
                 return True
             except Exception as e:
@@ -431,6 +433,7 @@ def solve_turnstile(sb, timeout=120, tag="Turnstile", first_wait=FIRST_WAIT,
             return True
         if time.time() >= next_click:
             clicks += 1
+            apply_timezone(sb)  # 时区覆盖可能在点击/重连后丢失, 每轮重设
             st = js(sb, TURNSTILE_STATE_JS, {}) or {}
             print(f"🔎 第 {clicks} 轮状态: present={st.get('present')} iframe={st.get('iframe')} "
                   f"wrap={st.get('wrapRect')} box={st.get('box')} token={st.get('token')} "
@@ -533,14 +536,24 @@ def main():
     HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true" 
 
     sb_kwargs = {"uc": True, "headless": HEADLESS, "locale_code": "en-US"}
+    chrome_args = []
 
     if IS_PROXY:
         print(f"🔗 挂载代理: {PROXY_SERVER}")
         sb_kwargs["proxy"] = PROXY_SERVER
         # 代理场景下禁止 WebRTC 走直连 UDP, 避免真实 IP 泄露与出口 IP 不一致
-        sb_kwargs["chromium_arg"] = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+        chrome_args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
     else:
         print("🍭 未使用代理，直连访问")
+
+    if os.name != "nt":
+        # Linux/Xvfb 无 GPU: 默认 WebGL 为 none, 是 Turnstile 判定机器人的强信号。
+        # 用 SwiftShader 软件渲染提供 WebGL (Chrome 132+ 还需 --enable-unsafe-swiftshader)。
+        sb_kwargs["swiftshader"] = True
+        chrome_args.append("--enable-unsafe-swiftshader")
+
+    if chrome_args:
+        sb_kwargs["chromium_arg"] = chrome_args
 
     with SB(**sb_kwargs) as sb:
         try:
@@ -561,13 +574,13 @@ def main():
                 apply_timezone(sb)
                 sb.sleep(5)
                 sb.click('button[type="submit"]') # 点击 Continue with email 按钮
-                sb.sleep(13)  # 等待页面加载
+                sb.sleep(20)  # 等待页面加载
                 print(f"📧 填写邮箱...")
                 sb.input('input[type="email"]', EMAIL)
                 sb.sleep(3)
                 print(f"🔑 填写密码...")
                 sb.input('input[type="password"]', PASSWORD)
-                sb.sleep(6)
+                sb.sleep(5)
 
                 if wait_turnstile_present(sb):
                     if not handle_turnstile(sb):
