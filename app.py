@@ -272,6 +272,121 @@ def apply_timezone(sb, tz="Asia/Tokyo") -> None:
         pass
 
 
+# 广告插页 (google_vignette) 检测/关闭: 点击续期按钮后偶尔弹出, 顶部有 "Close"
+# 注意: 取面积最小的 "Close" 元素 (父容器 textContent 也是 Close, 点父容器无效)
+_AD_VIGNETTE_FIND_JS = """
+function findCloseBtn() {
+    var best = null, bestArea = 1e12;
+    var els = document.querySelectorAll('div, span, button, a, [role="button"]');
+    for (var i = 0; i < els.length; i++) {
+        var e = els[i];
+        if ((e.textContent || '').trim() === 'Close') {
+            var r = e.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.top < 120) {
+                var area = r.width * r.height;
+                if (area < bestArea) { bestArea = area; best = e; }
+            }
+        }
+    }
+    return best;
+}
+"""
+
+AD_VIGNETTE_DETECT_JS = _AD_VIGNETTE_FIND_JS + """
+var href = location.href || '';
+if (href.indexOf('google_vignette') >= 0) return true;
+return findCloseBtn() !== null;
+"""
+
+AD_VIGNETTE_CLOSE_JS = _AD_VIGNETTE_FIND_JS + """
+var btn = findCloseBtn();
+if (btn) { btn.click(); return true; }
+return false;
+"""
+
+
+# 广告插页 iframe 通常跨域 (googleads), 顶层 JS 看不到里面的 Close/Done;
+# 用大尺寸覆盖视口的 iframe 判断插页是否还在
+AD_VIGNETTE_BIG_IFRAME_JS = """
+var ifr = document.querySelectorAll('iframe');
+for (var i = 0; i < ifr.length; i++) {
+    var s = (ifr[i].src || '');
+    if (s.indexOf('challenges.cloudflare.com') >= 0) continue;
+    var r = ifr[i].getBoundingClientRect();
+    if (r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.6) return true;
+}
+return false;
+"""
+
+
+def is_ad_vignette(sb) -> bool:
+    # 注意: 不用 URL 里的 #google_vignette 判断 (关闭后 hash 可能残留),
+    # 以页面实际可见的 Close 元素或大尺寸广告 iframe 为准
+    try:
+        if js(sb, AD_VIGNETTE_DETECT_JS, False):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(js(sb, AD_VIGNETTE_BIG_IFRAME_JS, False))
+    except Exception:
+        return False
+
+
+def _close_ad_in_iframes(sb) -> bool:
+    """切进广告 iframe 里点 Close / Done (跨域 iframe 只能用 WebDriver 切帧)。"""
+    try:
+        frames = sb.find_elements("iframe")
+    except Exception:
+        return False
+    xpaths = [
+        '//*[normalize-space(.)="Close"]',
+        '//*[@aria-label="Close"]',
+        '//*[normalize-space(.)="Done"]',
+    ]
+    for f in frames:
+        try:
+            sb.switch_to_frame(f)
+        except Exception:
+            try:
+                sb.switch_to_default_content()
+            except Exception:
+                pass
+            continue
+        clicked = False
+        for xp in xpaths:
+            try:
+                els = sb.find_elements(xp, by="xpath")
+            except Exception:
+                els = []
+            for el in els:
+                try:
+                    if el.is_displayed():
+                        el.click()
+                        clicked = True
+                        break
+                except Exception:
+                    pass
+            if clicked:
+                break
+        try:
+            sb.switch_to_default_content()
+        except Exception:
+            pass
+        if clicked:
+            return True
+    return False
+
+
+def close_ad_vignette(sb) -> bool:
+    try:
+        if js(sb, AD_VIGNETTE_CLOSE_JS, False):
+            return True
+    except Exception:
+        pass
+    return _close_ad_in_iframes(sb)
+
+
 def wait_turnstile_present(sb, timeout=12, interval=1.0) -> bool:
     """Turnstile 脚本异步渲染, 轮询等待组件出现。"""
     deadline = time.time() + timeout
@@ -594,13 +709,13 @@ def main():
                 apply_timezone(sb)
                 sb.sleep(5)
                 sb.click('button[type="submit"]') # 点击 Continue with email 按钮
-                sb.sleep(12)  # 等待页面加载
+                sb.sleep(15)  # 等待页面加载
                 print(f"📧 填写邮箱...")
                 sb.input('input[type="email"]', EMAIL)
                 sb.sleep(3)
                 print(f"🔑 填写密码...")
                 sb.input('input[type="password"]', PASSWORD)
-                sb.sleep(5)
+                sb.sleep(6)
 
                 if wait_turnstile_present(sb):
                     if not handle_turnstile(sb):
@@ -685,11 +800,69 @@ def main():
             try:
                 sb.sleep(2)
                 sb.click(outer_renew_selector)
+                sb.sleep(2)
+                # 点击后常弹出 Google 广告/问卷插页, 刷新页面即可清除;
+                # 刷新后再重新点击续期按钮, 进入续期弹窗
+                print("🔄 刷新页面清除可能的广告插页...")
+                sb.refresh()
+                sb.wait_for_ready_state_complete()
+                sb.sleep(3)
+                print("🔄 重新点击外部续期按钮, 等待验证窗口...")
+                sb.click(outer_renew_selector)
                 sb.sleep(15)  # 等待模态框加载，可能因网络因素加载慢
             except Exception as e:
                 print(f"❌ 点击外部按钮失败: {e}")
                 send_telegram_message(format_notification("❌ 续期失败", error="点击外部续期按钮出错"))
                 return
+
+            # 点击续期按钮后偶尔弹出广告插页 (google_vignette): 先点 Close,
+            # 关不掉就刷新页面并重新点击续期按钮
+            for _ in range(3):
+                if not is_ad_vignette(sb):
+                    break
+                print("🖼️ 检测到广告插页 (google_vignette), 尝试点击 Close 关闭...")
+                clicked_close = close_ad_vignette(sb)
+                sb.sleep(2)
+                if clicked_close and not is_ad_vignette(sb):
+                    print("✅ 广告插页已关闭")
+                    break
+                print("🔄 关闭失败, 刷新页面并重新点击续期按钮...")
+                try:
+                    sb.refresh()
+                    sb.wait_for_ready_state_complete()
+                except Exception:
+                    pass
+                sb.sleep(3)
+                try:
+                    sb.click(outer_renew_selector)
+                    sb.sleep(10)
+                except Exception as e:
+                    print(f"⚠️ 重新点击续期按钮失败: {e}")
+
+            # 有时会先弹出 "Ads keep the free plan free" 提示框, 需先点
+            # "Continue with the free plan" 才能进入续期弹窗 (有时不弹, 直接进弹窗)
+            continue_selectors = [
+                'button:contains("Continue with the free plan")',
+                'div[role="dialog"] button.btn-ghost:contains("Continue with the free plan")',
+                'xpath://button[contains(normalize-space(.), "Continue with the free plan")]',
+            ]
+            for _ in range(15):
+                clicked = False
+                for sel in continue_selectors:
+                    try:
+                        if sb.is_element_visible(sel):
+                            sb.click(sel)
+                            clicked = True
+                            print("🖱️ 已点击 'Continue with the free plan' 按钮, 等待续期弹窗...")
+                            sb.sleep(6)
+                            break
+                    except Exception:
+                        pass
+                if clicked:
+                    break
+                if js(sb, TURNSTILE_EXISTS_JS, False):
+                    break
+                sb.sleep(1)
 
             # 处理弹窗中的 Turnstile —— 与登录界面同一套 solve_turnstile 逻辑
             turnstile_passed = True  # 未检测到 Turnstile 时视为无需验证
