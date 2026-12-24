@@ -148,6 +148,10 @@ function boxFromTokenInput() {
 var hit = findWidget(document) || boxFromTokenInput();
 if (!hit) return null;
 var hr = hit.getBoundingClientRect();
+if (hr.y < 0 || hr.y + hr.height > window.innerHeight) {
+    try { hit.scrollIntoView({block: "center"}); } catch (e) {}
+    hr = hit.getBoundingClientRect();
+}
 return {cx: Math.round(hr.x + %d), cy: Math.round(hr.y + hr.height / 2)};
 """
 
@@ -278,6 +282,7 @@ def turnstile_token(sb) -> str:
 
 def _activate_window():
     """聚焦浏览器窗口, 保证合成点击落在页面里 (仅 X11 需要)。"""
+    import shutil, subprocess
     if os.name == "nt" or not shutil.which("xdotool"):
         return
     for cls in ["chrome", "chromium", "Chromium", "Chrome", "google-chrome"]:
@@ -301,6 +306,7 @@ def _activate_window():
 
 def _windows_mouse_click(x: int, y: int) -> bool:
     try:
+        import ctypes
         user32 = ctypes.windll.user32
         user32.SetCursorPos(int(x), int(y))
         time.sleep(0.08)
@@ -314,6 +320,7 @@ def _windows_mouse_click(x: int, y: int) -> bool:
 
 def _os_click(x: int, y: int) -> bool:
     """OS 级真实鼠标点击, 对 Turnstile 最可靠; 返回是否真的发出点击。"""
+    import shutil, subprocess
     if os.name == "nt":
         return _windows_mouse_click(x, y)
     if not shutil.which("xdotool"):
@@ -527,10 +534,14 @@ def get_expiry_from_dom(sb) -> str:
             pass
     return None
 
+SCRIPT_VERSION = "2026-12-24-swiftshader-tz-v2"
+
+
 # 主流程
 def main():
     print("#" * 25)
     print("   Bot-hosting 自动续期")
+    print(f"   version: {SCRIPT_VERSION}")
     print("#" * 25)
 
     IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
@@ -778,4 +789,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
