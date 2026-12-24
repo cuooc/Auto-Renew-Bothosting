@@ -427,6 +427,7 @@ def solve_turnstile(sb, timeout=120, tag="Turnstile", first_wait=FIRST_WAIT,
     deadline = time.time() + timeout
     next_click = time.time() + first_wait
     clicks = 0
+    attempts = 0
     while time.time() < deadline:
         if turnstile_token(sb):
             print(f"✅ {tag}已通过(已获取 token)")
@@ -442,7 +443,8 @@ def solve_turnstile(sb, timeout=120, tag="Turnstile", first_wait=FIRST_WAIT,
             if cdp_ifr is not None:
                 print(f"🔎 CDP 穿透 iframe: {cdp_ifr}")
             if st.get("present") or st.get("iframe"):
-                tier = (clicks - 1) % 4
+                tier = attempts % 4
+                attempts += 1
                 print(f"🖱️ 第 {clicks} 次点击 Turnstile 验证框 (方式 {tier + 1}/4)...")
                 click_turnstile(sb, tier=tier, xpad=xpad)
                 try:
@@ -574,7 +576,7 @@ def main():
                 apply_timezone(sb)
                 sb.sleep(5)
                 sb.click('button[type="submit"]') # 点击 Continue with email 按钮
-                sb.sleep(20)  # 等待页面加载
+                sb.sleep(12)  # 等待页面加载
                 print(f"📧 填写邮箱...")
                 sb.input('input[type="email"]', EMAIL)
                 sb.sleep(3)
@@ -776,3 +778,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
