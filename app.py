@@ -801,6 +801,8 @@ def main():
                 sb.sleep(2)
                 sb.click(outer_renew_selector)
                 sb.sleep(12)  # 等待模态框加载，可能因网络因素加载慢
+                sb.click('button:contains[id="dismiss-button"]') 
+                sb.sleep(3)
             except Exception as e:
                 print(f"❌ 点击外部按钮失败: {e}")
                 send_telegram_message(format_notification("❌ 续期失败", error="点击外部续期按钮出错"))
@@ -808,8 +810,6 @@ def main():
 
             # 点击续期按钮后偶尔弹出广告插页 (google_vignette): 先点 Close,
             # 关不掉就刷新页面并重新点击续期按钮
-            sb.click('button[id="dismiss-button-element"]') 
-            sb.sleep(3)
             for _ in range(3):
                 if not is_ad_vignette(sb):
                     break
