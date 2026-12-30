@@ -397,7 +397,7 @@ def main():
                     print("ℹ️ 未检测到 Turnstile")
                 sb.sleep(1)
                 sb.click('button[type="submit"]') # 点击登录按钮
-                print("🖱️ 提交登录按钮")
+                print("🖱️ 点击按钮提交登录")
                 sb.sleep(6)  # 等待页面加载
                 sb.wait_for_ready_state_complete()
                 sb.open(f"{BASE_URL}/dash/billings")
